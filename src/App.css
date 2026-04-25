@@ -31,6 +31,10 @@
   position: relative;
   z-index: 2;
   margin-bottom: 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
 }
 
 .top h1 {
@@ -44,6 +48,32 @@
 .top p {
   margin: 0.25rem 0 0;
   color: #98b1ff;
+}
+
+.status-chip {
+  display: inline-block;
+  border-radius: 999px;
+  padding: 0.4rem 0.9rem;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(12, 16, 37, 0.85);
+}
+
+.chip-alert {
+  color: #7affd7;
+  border-color: rgba(84, 255, 201, 0.65);
+}
+
+.chip-chill {
+  color: #a8beff;
+  border-color: rgba(167, 197, 255, 0.5);
+}
+
+.chip-sleepy {
+  color: #ff8ab8;
+  border-color: rgba(255, 102, 158, 0.8);
 }
 
 .panel-wrap {
@@ -70,7 +100,7 @@
 .video-card {
   grid-area: video;
   position: relative;
-  padding: 0.7rem;
+  padding: 0.7rem 0.7rem 1.1rem;
   min-height: 62vh;
 }
 
@@ -101,10 +131,11 @@
   position: absolute;
   left: 1.1rem;
   right: 1.1rem;
-  bottom: 1.1rem;
+  bottom: 2rem;
   display: flex;
   justify-content: space-between;
   gap: 0.5rem;
+  flex-wrap: wrap;
 }
 
 .pill {
@@ -116,6 +147,26 @@
   font-size: 0.82rem;
 }
 
+.score-track {
+  position: absolute;
+  left: 1.1rem;
+  right: 1.1rem;
+  bottom: 1.1rem;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.score-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #4ef4b0 0%, #ffd14e 55%, #ff588e 100%);
+  box-shadow: 0 0 14px rgba(255, 115, 170, 0.6);
+  transition: width 140ms linear;
+}
+
 .metrics {
   grid-area: metrics;
   display: grid;
@@ -125,10 +176,11 @@
 }
 
 .metrics article {
-  background: rgba(16, 20, 46, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: linear-gradient(180deg, rgba(21, 27, 61, 0.92) 0%, rgba(13, 18, 42, 0.9) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 14px;
   padding: 0.7rem;
+  box-shadow: inset 0 0 16px rgba(73, 138, 255, 0.1);
 }
 
 .metrics h3 {
@@ -164,6 +216,7 @@
 
 .advice li {
   margin: 0.25rem 0;
+  color: #c8d8ff;
 }
 
 .status-sleepy .video-card,
@@ -191,5 +244,10 @@
 
   .video-card video {
     min-height: 42vh;
+  }
+
+  .top {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }

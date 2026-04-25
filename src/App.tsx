@@ -15,9 +15,24 @@ interface SessionStats {
   sleepySeconds: number;
 }
 
-const COOLDOWN_MS = 3500;
-const SLEEPY_SCORE_THRESHOLD = 55;
-const CHILL_SCORE_THRESHOLD = 30;
+const BLINK_REFRACTORY_MS = 40;
+const EAR_HISTORY_SIZE = 24;
+const EAR_BASELINE_ALPHA = 0.015;
+const EAR_CLOSED_RATIO = 0.76;
+const EAR_OPEN_RATIO = 0.89;
+const SLOW_CLOSE_SPEED_THRESHOLD = 0.00045;
+
+const YAWN_OPEN_THRESHOLD = 0.58;
+const YAWN_CLOSE_THRESHOLD = 0.35;
+const YAWN_MIN_MS = 420;
+const YAWN_REFRACTORY_MS = 1500;
+
+const PERCLOS_WINDOW_MS = 30000;
+const SLEEPY_SCORE_THRESHOLD = 46;
+const CHILL_SCORE_THRESHOLD = 22;
+const SLEEPY_HOLD_MS = 500;
+const ALARM_COOLDOWN_MS = 1800;
+const MICROSLEEP_TRIGGER_MS = 310;
 
 function clamp(value: number, min = 0, max = 100): number {
   return Math.min(max, Math.max(min, value));
@@ -29,11 +44,56 @@ function readShape(result: FaceLandmarkerResult, name: string): number {
   return item?.score ?? 0;
 }
 
+function distance(a: { x: number; y: number }, b: { x: number; y: number }): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function eyeAspectRatio(
+  points: { x: number; y: number }[],
+  i1: number,
+  i2: number,
+  i3: number,
+  i4: number,
+  i5: number,
+  i6: number
+): number {
+  const p1 = points[i1];
+  const p2 = points[i2];
+  const p3 = points[i3];
+  const p4 = points[i4];
+  const p5 = points[i5];
+  const p6 = points[i6];
+  if (!p1 || !p2 || !p3 || !p4 || !p5 || !p6) return 0;
+
+  const vertical = distance(p2, p6) + distance(p3, p5);
+  const horizontal = 2 * distance(p1, p4);
+  return horizontal > 0 ? vertical / horizontal : 0;
+}
+
 export default function App() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const landmarkerRef = useRef<FaceLandmarker | null>(null);
   const rafRef = useRef<number | null>(null);
-  const lastClosedRef = useRef<number>(0);
+  const frameTsRef = useRef<number | null>(null);
+  const eyeClosedMsRef = useRef(0);
+  const windowElapsedMsRef = useRef(0);
+  const sleepyActiveMsRef = useRef(0);
+  const smoothedScoreRef = useRef(0);
+  const lastAlarmMsRef = useRef(0);
+  const prevEarRef = useRef(0);
+  const earBaselineRef = useRef(0.29);
+  const earSamplesRef = useRef<number[]>([]);
+  const slowClosureMsRef = useRef(0);
+  const partialClosureMsRef = useRef(0);
+  const continuousEyeClosedMsRef = useRef(0);
+
+  const blinkActiveRef = useRef(false);
+  const lastBlinkMsRef = useRef(0);
+
+  const yawnActiveRef = useRef(false);
+  const yawnStartMsRef = useRef(0);
+  const lastYawnMsRef = useRef(0);
+
   const sleepySinceRef = useRef<number | null>(null);
   const alarmCtxRef = useRef<AudioContext | null>(null);
 
@@ -108,6 +168,9 @@ export default function App() {
     function loop(): void {
       if (!videoRef.current || !landmarkerRef.current) return;
       const now = performance.now();
+      const previousFrameTs = frameTsRef.current ?? now;
+      const frameDeltaMs = Math.min(200, Math.max(0, now - previousFrameTs));
+      frameTsRef.current = now;
       const result = landmarkerRef.current.detectForVideo(videoRef.current, now);
 
       if (!result.faceBlendshapes?.length) {
@@ -116,46 +179,151 @@ export default function App() {
         return;
       }
 
+      const landmarks = result.faceLandmarks?.[0];
+      if (!landmarks?.length) {
+        setLastAdvice("Face landmarks missing. Keep head steady.");
+        rafRef.current = requestAnimationFrame(loop);
+        return;
+      }
+
+      const leftEar = eyeAspectRatio(landmarks, 33, 160, 158, 133, 153, 144);
+      const rightEar = eyeAspectRatio(landmarks, 362, 385, 387, 263, 373, 380);
+      const ear = (leftEar + rightEar) / 2;
+
+      const earSamples = earSamplesRef.current;
+      earSamples.push(ear);
+      if (earSamples.length > EAR_HISTORY_SIZE) earSamples.shift();
+      const sorted = [...earSamples].sort((a, b) => a - b);
+      const percentileIndex = Math.floor(sorted.length * 0.8);
+      const openEarEstimate = sorted[Math.max(0, Math.min(sorted.length - 1, percentileIndex))];
+      earBaselineRef.current =
+        earBaselineRef.current * (1 - EAR_BASELINE_ALPHA) + openEarEstimate * EAR_BASELINE_ALPHA;
+
+      const earBase = Math.max(0.16, earBaselineRef.current);
+      const eyeCloseFromEar = clamp((earBase - ear) / (earBase * 0.55), 0, 1);
       const blinkLeft = readShape(result, "eyeBlinkLeft");
       const blinkRight = readShape(result, "eyeBlinkRight");
       const mouthOpen = readShape(result, "jawOpen");
-      const eyeClose = (blinkLeft + blinkRight) / 2;
+      const blendEyeClose = (blinkLeft + blinkRight) / 2;
+      const eyeClose = clamp(eyeCloseFromEar * 0.72 + blendEyeClose * 0.28, 0, 1);
+      const closedThreshold = earBase * EAR_CLOSED_RATIO;
+      const openThreshold = earBase * EAR_OPEN_RATIO;
+      const eyeClosed = ear <= closedThreshold;
+      const eyeOpen = ear >= openThreshold;
 
-      const blinkDetected = eyeClose > 0.72 && now - lastClosedRef.current > COOLDOWN_MS;
-      if (blinkDetected) {
-        lastClosedRef.current = now;
-        setStats((prev) => ({ ...prev, blinks: prev.blinks + 1 }));
+      if (eyeClosed) {
+        eyeClosedMsRef.current += frameDeltaMs;
+        continuousEyeClosedMsRef.current += frameDeltaMs;
+      } else {
+        continuousEyeClosedMsRef.current = 0;
+      }
+      if (eyeClose > 0.35) {
+        partialClosureMsRef.current += frameDeltaMs;
+      }
+      windowElapsedMsRef.current += frameDeltaMs;
+
+      if (windowElapsedMsRef.current >= PERCLOS_WINDOW_MS) {
+        eyeClosedMsRef.current = 0;
+        partialClosureMsRef.current = 0;
+        windowElapsedMsRef.current = 1;
       }
 
-      if (mouthOpen > 0.55) {
-        setStats((prev) => ({ ...prev, yawns: prev.yawns + 1 }));
+      const prevEar = prevEarRef.current || ear;
+      const earSpeed = (prevEar - ear) / Math.max(1, frameDeltaMs);
+      prevEarRef.current = ear;
+
+      if (earSpeed > 0 && earSpeed < SLOW_CLOSE_SPEED_THRESHOLD && eyeClose > 0.35) {
+        slowClosureMsRef.current += frameDeltaMs;
+      } else {
+        slowClosureMsRef.current = Math.max(0, slowClosureMsRef.current - frameDeltaMs * 0.8);
       }
 
-      const rawScore = eyeClose * 70 + mouthOpen * 30;
-      const score = clamp(rawScore);
-      setSleepyScore(score);
+      if (!blinkActiveRef.current && eyeClosed) {
+        blinkActiveRef.current = true;
+      }
+      if (blinkActiveRef.current && eyeOpen) {
+        const canCountBlink = now - lastBlinkMsRef.current > BLINK_REFRACTORY_MS;
+        if (canCountBlink) {
+          lastBlinkMsRef.current = now;
+          setStats((prev) => ({ ...prev, blinks: prev.blinks + 1 }));
+        }
+        blinkActiveRef.current = false;
+      }
 
-      const isSleepy = score >= SLEEPY_SCORE_THRESHOLD;
-      const isAlert = score <= CHILL_SCORE_THRESHOLD;
+      if (!yawnActiveRef.current && mouthOpen >= YAWN_OPEN_THRESHOLD) {
+        yawnActiveRef.current = true;
+        yawnStartMsRef.current = now;
+      }
+      if (yawnActiveRef.current && mouthOpen <= YAWN_CLOSE_THRESHOLD) {
+        const yawnDuration = now - yawnStartMsRef.current;
+        const canCountYawn =
+          yawnDuration >= YAWN_MIN_MS &&
+          now - lastYawnMsRef.current > YAWN_REFRACTORY_MS;
+        if (canCountYawn) {
+          lastYawnMsRef.current = now;
+          setStats((prev) => ({ ...prev, yawns: prev.yawns + 1 }));
+        }
+        yawnActiveRef.current = false;
+      }
+
+      const perclos =
+        windowElapsedMsRef.current > 0
+          ? eyeClosedMsRef.current / windowElapsedMsRef.current
+          : 0;
+      const partialPerclos =
+        windowElapsedMsRef.current > 0
+          ? partialClosureMsRef.current / windowElapsedMsRef.current
+          : 0;
+      const yawnIntensity = clamp((mouthOpen - 0.4) / 0.6, 0, 1);
+      const eyeIntensity = clamp(eyeClose, 0, 1);
+      const slowClosureFactor = clamp(slowClosureMsRef.current / 3000, 0, 1);
+      const microSleepFactor = clamp(continuousEyeClosedMsRef.current / MICROSLEEP_TRIGGER_MS, 0, 1);
+
+      const rawScore = clamp(
+        perclos * 34 +
+          partialPerclos * 18 +
+          eyeIntensity * 26 +
+          slowClosureFactor * 30 +
+          yawnIntensity * 10 +
+          microSleepFactor * 52,
+        0,
+        100
+      );
+      const smooth = smoothedScoreRef.current * 0.86 + rawScore * 0.14;
+      smoothedScoreRef.current = smooth;
+      setSleepyScore(smooth);
+
+      const isSleepyNow = smooth >= SLEEPY_SCORE_THRESHOLD;
+      const microSleepNow = continuousEyeClosedMsRef.current >= MICROSLEEP_TRIGGER_MS;
+      if (isSleepyNow) {
+        sleepyActiveMsRef.current += frameDeltaMs * 1.35;
+      } else {
+        sleepyActiveMsRef.current = Math.max(0, sleepyActiveMsRef.current - frameDeltaMs * 0.9);
+      }
+      const isSleepy = microSleepNow || sleepyActiveMsRef.current >= SLEEPY_HOLD_MS;
+      const isAlert = smooth <= CHILL_SCORE_THRESHOLD;
 
       if (isSleepy) {
         if (!sleepySinceRef.current) sleepySinceRef.current = now;
         setStatus("sleepy");
-        setLastAdvice("Hydrate + stand 2 min. Sleep risk high.");
-        beep();
+        setLastAdvice("DROWSY DETECTED. Pull over / take break now.");
+        if (now - lastAlarmMsRef.current > ALARM_COOLDOWN_MS) {
+          lastAlarmMsRef.current = now;
+          beep();
+        }
       } else if (isAlert) {
         sleepySinceRef.current = null;
         setStatus("alert");
-        setLastAdvice("Sharp focus detected. Keep momentum.");
+        setLastAdvice("Eyes stable. Stay vigilant.");
       } else {
         sleepySinceRef.current = null;
         setStatus("chill");
-        setLastAdvice("Medium drift. Blink reset + deep breath.");
+        setLastAdvice("Attention drop detected. Refocus on road.");
       }
 
       setStats((prev) => {
         const sleepyInc = isSleepy ? 1 / 60 : 0;
-        const focus = clamp(100 - score, 0, 100);
+        const focus = clamp(100 - smooth, 0, 100);
         return {
           ...prev,
           sleepySeconds: prev.sleepySeconds + sleepyInc,
@@ -195,8 +363,11 @@ export default function App() {
       <div className="noise" />
       <div className="grid" />
       <header className="top">
-        <h1>SleepSense // CHAOS UI</h1>
-        <p>Live webcam vigilance engine</p>
+        <div>
+          <h1>SleepSense // CHAOS UI</h1>
+          <p>Live webcam vigilance engine</p>
+        </div>
+        <span className={`status-chip chip-${status}`}>{statusText}</span>
       </header>
 
       <main className="panel-wrap">
@@ -205,8 +376,14 @@ export default function App() {
           {!ready && <div className="overlay">Calibrating sensors...</div>}
           {error && <div className="overlay error">{error}</div>}
           <div className="hud">
-            <span className="pill">{statusText}</span>
             <span className="pill">Sleepy Score: {Math.round(sleepyScore)}</span>
+            <span className="pill">Focus: {stats.focusScore}%</span>
+          </div>
+          <div className="score-track">
+            <div
+              className="score-fill"
+              style={{ width: `${Math.round(sleepyScore)}%` }}
+            />
           </div>
         </section>
 
@@ -233,9 +410,9 @@ export default function App() {
           <h2>AI Coach</h2>
           <p>{lastAdvice}</p>
           <ul>
-            <li>20-20-20 eye break timer mentally every 20 min</li>
-            <li>Hydrate checkpoint each sleepy alert</li>
-            <li>Quick posture reset if neck tilt increases</li>
+            <li>Driver mode: short eye closure triggers fast warning</li>
+            <li>If repeated alerts: stop vehicle and rest immediately</li>
+            <li>Use only as assistance, not as sole safety system</li>
           </ul>
         </section>
       </main>
