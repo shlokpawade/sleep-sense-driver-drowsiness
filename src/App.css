@@ -1,0 +1,195 @@
+.app {
+  position: relative;
+  min-height: 100vh;
+  color: #e9efff;
+  padding: 1.5rem;
+  overflow: hidden;
+  background: radial-gradient(circle at 20% 10%, #1f1b56 0%, #060612 45%, #020206 100%);
+}
+
+.noise,
+.grid {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+}
+
+.noise {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 4px 4px;
+  mix-blend-mode: soft-light;
+}
+
+.grid {
+  background-image: linear-gradient(rgba(0, 255, 255, 0.1) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0, 255, 255, 0.1) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 20%, #000 80%, transparent 100%);
+}
+
+.top {
+  position: relative;
+  z-index: 2;
+  margin-bottom: 1rem;
+}
+
+.top h1 {
+  margin: 0;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: clamp(1.3rem, 3vw, 2rem);
+  text-shadow: 0 0 16px rgba(92, 255, 240, 0.5);
+}
+
+.top p {
+  margin: 0.25rem 0 0;
+  color: #98b1ff;
+}
+
+.panel-wrap {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: 1.3fr 1fr;
+  grid-template-areas:
+    "video metrics"
+    "video advice";
+}
+
+.video-card,
+.metrics,
+.advice {
+  backdrop-filter: blur(12px);
+  background: rgba(8, 10, 24, 0.72);
+  border: 1px solid rgba(138, 246, 255, 0.26);
+  border-radius: 20px;
+  box-shadow: 0 0 30px rgba(68, 211, 255, 0.14), inset 0 0 30px rgba(255, 0, 179, 0.08);
+}
+
+.video-card {
+  grid-area: video;
+  position: relative;
+  padding: 0.7rem;
+  min-height: 62vh;
+}
+
+.video-card video {
+  width: 100%;
+  height: 100%;
+  min-height: 58vh;
+  object-fit: cover;
+  border-radius: 14px;
+  filter: saturate(1.2) contrast(1.05);
+}
+
+.overlay {
+  position: absolute;
+  inset: 0.7rem;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  font-weight: 700;
+  background: rgba(2, 5, 18, 0.72);
+}
+
+.overlay.error {
+  color: #ff729d;
+}
+
+.hud {
+  position: absolute;
+  left: 1.1rem;
+  right: 1.1rem;
+  bottom: 1.1rem;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.pill {
+  display: inline-block;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(14, 18, 42, 0.78);
+  font-size: 0.82rem;
+}
+
+.metrics {
+  grid-area: metrics;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.7rem;
+  padding: 0.85rem;
+}
+
+.metrics article {
+  background: rgba(16, 20, 46, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  padding: 0.7rem;
+}
+
+.metrics h3 {
+  margin: 0;
+  color: #89bbff;
+  font-size: 0.82rem;
+}
+
+.metrics p {
+  margin: 0.4rem 0 0;
+  font-size: 1.35rem;
+  font-weight: 800;
+}
+
+.advice {
+  grid-area: advice;
+  padding: 1rem;
+}
+
+.advice h2 {
+  margin: 0 0 0.5rem;
+}
+
+.advice p {
+  margin: 0 0 0.6rem;
+  color: #b6ccff;
+}
+
+.advice ul {
+  margin: 0;
+  padding-left: 1rem;
+}
+
+.advice li {
+  margin: 0.25rem 0;
+}
+
+.status-sleepy .video-card,
+.status-sleepy .metrics,
+.status-sleepy .advice {
+  border-color: rgba(255, 68, 132, 0.75);
+  box-shadow: 0 0 38px rgba(255, 57, 130, 0.38), inset 0 0 38px rgba(255, 57, 130, 0.18);
+}
+
+.status-alert .video-card,
+.status-alert .metrics,
+.status-alert .advice {
+  border-color: rgba(70, 255, 196, 0.68);
+  box-shadow: 0 0 34px rgba(84, 255, 201, 0.25), inset 0 0 28px rgba(84, 255, 201, 0.13);
+}
+
+@media (max-width: 960px) {
+  .panel-wrap {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      "video"
+      "metrics"
+      "advice";
+  }
+
+  .video-card video {
+    min-height: 42vh;
+  }
+}
